@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Review: openshift/ci-tools#5163</title>
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --border: #30363d;
+    --text: #c9d1d9; --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --yellow: #d29922; --red: #f85149; --cyan: #39c5cf;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.6;
+    max-width: 880px; margin: 0 auto; padding: 2rem 1.5rem;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  h1 { color: var(--accent); font-size: 1.5rem; margin-bottom: 0.2rem; }
+  .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 1.5rem; }
+  .meta code { background: rgba(110,118,129,0.2); padding: 0.1rem 0.35rem; border-radius: 3px; font-size: 0.82em; }
+  h2 {
+    color: var(--cyan); font-size: 1.15rem; margin: 1.8rem 0 0.6rem;
+    border-bottom: 1px solid var(--border); padding-bottom: 0.25rem;
+  }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 1rem 1.2rem; margin-bottom: 0.75rem; }
+  .verdict-badge {
+    display: inline-block; padding: 0.15rem 0.6rem; border-radius: 16px;
+    font-weight: 600; font-size: 0.82rem;
+    background: rgba(210,153,34,0.15); color: var(--yellow); border: 1px solid rgba(210,153,34,0.4);
+  }
+  .sev {
+    display: inline-block; padding: 0.08rem 0.45rem; border-radius: 3px;
+    font-size: 0.72rem; font-weight: 700; margin-right: 0.35rem; text-transform: uppercase;
+  }
+  .sev-should-fix { background: rgba(210,153,34,0.2); color: var(--yellow); }
+  .sev-nit { background: rgba(63,185,80,0.15); color: var(--green); }
+  .sev-question { background: rgba(88,166,255,0.15); color: var(--accent); }
+  .finding-title { font-weight: 600; font-size: 0.95rem; }
+  .file { color: var(--accent); font-family: ui-monospace, monospace; font-size: 0.82rem; display: block; margin: 0.3rem 0; }
+  pre {
+    background: rgba(110,118,129,0.12); padding: 0.6rem 0.9rem; border-radius: 5px;
+    overflow-x: auto; margin: 0.4rem 0 0.2rem; font-size: 0.82rem; line-height: 1.5;
+  }
+  pre code { background: none; padding: 0; }
+  code { background: rgba(110,118,129,0.2); padding: 0.12rem 0.35rem; border-radius: 3px; font-size: 0.85em; }
+  ul, ol { padding-left: 1.2rem; margin: 0.4rem 0; }
+  li { margin: 0.25rem 0; }
+  .check { color: var(--green); }
+  .footer { color: var(--muted); font-size: 0.75rem; text-align: center; margin-top: 2.5rem; }
+</style>
+</head>
+<body>
+
+<h1>Review: openshift/ci-tools#5163</h1>
+<div class="meta">
+  <a href="https://github.com/openshift/ci-tools/pull/5163">TRT-2622: test result aggregation: properties</a>
+  &mdash; by <strong>sosiouxme</strong> (Luke Meyer)<br>
+  Head: <code>1ec51b3b</code> &middot; Base: <code>main</code> &middot; Reviewed: 2026-05-13T18:54:35+02:00
+</div>
+
+<h2>Verdict</h2>
+<div class="card">
+  <span class="verdict-badge">Needs Discussion</span>
+  <p style="margin-top: 0.5rem;">The core logic (property propagation, censoring) is solid and well-tested. The main concern is a side effect: adding the <code>Properties</code> field to <code>TestCase</code> causes Go's XML marshaler to emit an empty <code>&lt;properties&gt;&lt;/properties&gt;</code> wrapper in every serialized test case, changing the output format for all JUnit XML. This should be confirmed acceptable by downstream consumers before merging.</p>
+</div>
+
+<h2>What this PR does</h2>
+<div class="card">
+  <ul>
+    <li>Adds a <code>Properties []*Property</code> field to <code>TestCase</code> in the JUnit types, mirroring the existing suite-level properties.</li>
+    <li>Renames <code>TestSuiteProperty</code> to <code>Property</code> so the same type serves both suite and case properties.</li>
+    <li>Propagates test-case properties during aggregation using a first-wins strategy: the first observed test case's properties are adopted, subsequent runs are ignored.</li>
+    <li>Extends <code>CensorTestSuite</code> to redact property names and values at the test-case level, and refactors the helper from <code>censored()</code> returning a string to <code>censorStr()</code> modifying pointers in-place.</li>
+    <li>Updates censor tests, aggregation tests, and e2e JUnit fixtures to cover the new fields.</li>
+  </ul>
+</div>
+
+<h2>Findings</h2>
+
+<div class="card">
+  <span class="sev sev-should-fix">should fix</span>
+  <span class="finding-title">Empty <code>&lt;properties&gt;&lt;/properties&gt;</code> emitted for all test cases</span>
+  <span class="file">pkg/junit/types.go:75</span>
+  <p>Go's <code>encoding/xml</code> always emits the wrapper element for nested tags (<code>xml:"properties&gt;property,omitempty"</code>), even when the slice is nil. The <code>omitempty</code> only suppresses the inner <code>&lt;property&gt;</code> elements, not the <code>&lt;properties&gt;</code> wrapper. This means <strong>every</strong> serialized test case now includes an empty <code>&lt;properties&gt;&lt;/properties&gt;</code>, as confirmed by the e2e fixture changes.</p>
+  <pre><code>Properties []*Property `xml:"properties&gt;property,omitempty"`</code></pre>
+  <p>This is consistent with how <code>TestSuite.Properties</code> already behaves (line 41), so it's not a new pattern. But it changes the output format for all JUnit XML and could surprise downstream consumers (BigQuery ingest, Sippy, dashboards). Worth confirming compatibility before merging.</p>
+</div>
+
+<div class="card">
+  <span class="sev sev-nit">nit</span>
+  <span class="finding-title">Redundant pointer reassignments in censor loops</span>
+  <span class="file">pkg/junit/censor.go:11-14, 17-19, 27</span>
+  <p>Since <code>Properties</code> is <code>[]*Property</code> and <code>TestCases</code> is <code>[]*TestCase</code>, the range variable is already a pointer to the original struct. <code>censorStr</code> modifies in-place through the pointer. The reassignments are no-ops:</p>
+  <pre><code>for i, prop := range testSuite.Properties {
+    censorStr(censor, &amp;prop.Name, &amp;prop.Value)
+    testSuite.Properties[i] = prop  // no-op: prop is *Property
+}</code></pre>
+  <p>Removing them would clarify that mutation happens through the pointer, not via write-back.</p>
+</div>
+
+<div class="card">
+  <span class="sev sev-nit">nit</span>
+  <span class="finding-title">Breaking rename of exported type</span>
+  <span class="file">pkg/junit/types.go:51</span>
+  <p><code>TestSuiteProperty</code> renamed to <code>Property</code>. No remaining in-repo references (confirmed via grep), but the type is exported. Any external importer referencing <code>TestSuiteProperty</code> by name will fail at compile time.</p>
+</div>
+
+<div class="card">
+  <span class="sev sev-question">question</span>
+  <span class="finding-title">Downstream compatibility with empty properties elements</span>
+  <span class="file">test/e2e/observer/artifacts/*.xml, test/e2e/simple/artifacts/junit_operator.xml</span>
+  <p>Were downstream consumers (BigQuery, Sippy, reporting dashboards) checked for compatibility with the new empty <code>&lt;properties&gt;&lt;/properties&gt;</code> elements? The e2e fixture updates confirm this is a real output change, not just a test artifact.</p>
+</div>
+
+<div class="card">
+  <span class="sev sev-question">question</span>
+  <span class="finding-title">E2e fixture generation method</span>
+  <span class="file">test/e2e/observer/artifacts/*.xml, test/e2e/simple/artifacts/junit_operator.xml</span>
+  <p>Were these fixture files regenerated by running the e2e tests (confirming the XML marshaling side effect), or manually edited?</p>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<div class="card">
+  <ul>
+    <li class="check"><strong>Deep copy in aggregation</strong> &mdash; <code>aggregateTestCase</code> allocates new <code>Property</code> structs rather than copying pointers, avoiding shared-mutation bugs between aggregated test cases.</li>
+    <li class="check"><strong>First-wins strategy tested</strong> &mdash; <code>TestAggregateTestCasePropagatesProperties</code> verifies both initial propagation and non-overwrite on second aggregation with different property values.</li>
+    <li class="check"><strong><code>censorStr</code> helper</strong> &mdash; Clean variadic API, correctly dereferences string pointers, all callers pass valid field addresses.</li>
+    <li class="check"><strong>Censor test coverage</strong> &mdash; Properties tested at all nesting levels (top-level, nested, very-nested suites) with YAML fixture-based verification.</li>
+    <li class="check"><strong>Consistent with Lifecycle pattern</strong> &mdash; Property propagation mirrors the existing first-wins pattern for the <code>Lifecycle</code> attribute added in the same commit series.</li>
+    <li class="check"><strong>No stale type references</strong> &mdash; grep confirms zero remaining uses of <code>TestSuiteProperty</code> in the repo.</li>
+  </ul>
+</div>
+
+<h2>Open questions for the author</h2>
+<div class="card">
+  <ol>
+    <li>Is the appearance of empty <code>&lt;properties&gt;&lt;/properties&gt;</code> in all test cases intentional and acceptable for downstream consumers?</li>
+    <li>Were the e2e fixture changes auto-generated by a test run, or manually edited?</li>
+  </ol>
+</div>
+
+<div class="footer">Review generated by Claude &mdash; 2026-05-13</div>
+
+</body>
+</html>
