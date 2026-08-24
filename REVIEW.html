@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Review of openshift/ci-tools#5370</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; line-height: 1.6; color: #1a1a1a; max-width: 900px; margin: 2rem auto; padding: 0 1.5rem; background: #fdfdfd; }
+  code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 0.9em; }
+  pre { background: #f4f4f4; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; border-left: 3px solid #999; }
+  code.inline { background: #f0f0f0; padding: 0.1em 0.35em; border-radius: 4px; }
+  h1 { font-size: 1.5rem; }
+  h2 { font-size: 1.2rem; margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: 0.3rem; }
+  h3 { font-size: 1.05rem; margin-bottom: 0.3rem; }
+  .meta { background: #f7f7f7; padding: 1rem 1.2rem; border-radius: 8px; font-size: 0.92rem; }
+  .meta div { margin: 0.15rem 0; }
+  .verdict { font-size: 1.1rem; font-weight: 600; padding: 0.8rem 1rem; border-radius: 8px; }
+  .verdict.request-changes { background: #fff3e0; border-left: 4px solid #e8890c; }
+  .verdict.approve { background: #e8f5e9; border-left: 4px solid #2e7d32; }
+  .finding { margin-bottom: 1.6rem; padding: 1rem 1.2rem; border-radius: 8px; border-left: 4px solid #ccc; background: #fafafa; }
+  .finding.blocking { border-left-color: #d32f2f; background: #fdecea; }
+  .finding.should-fix { border-left-color: #e8890c; background: #fff6e8; }
+  .finding.nit { border-left-color: #757575; background: #f3f3f3; }
+  .finding.resolved { border-left-color: #2e7d32; background: #f1f8f2; }
+  .finding.question { border-left-color: #1565c0; background: #eaf2fb; }
+  .badge { display: inline-block; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; padding: 0.15em 0.5em; border-radius: 4px; margin-right: 0.5em; vertical-align: middle; }
+  .badge.blocking { background: #d32f2f; color: white; }
+  .badge.should-fix { background: #e8890c; color: white; }
+  .badge.nit { background: #757575; color: white; }
+  .badge.resolved { background: #2e7d32; color: white; }
+  .badge.question { background: #1565c0; color: white; }
+  ul { padding-left: 1.4rem; }
+  .loc { color: #555; }
+  .refresh-log { font-size: 0.88rem; color: #555; background: #f7f7f7; padding: 0.6rem 1rem; border-radius: 6px; margin-top: 0.8rem; }
+</style>
+</head>
+<body>
+
+<h1>Review of <a href="https://github.com/openshift/ci-tools/pull/5370">openshift/ci-tools#5370</a></h1>
+
+<div class="meta">
+  <div><strong>Title:</strong> lease: retry Boskos operations on 5xx errors with exponential backoff</div>
+  <div><strong>Head SHA:</strong> <code>63d50a3e02cc782e9ae6867249748879965cdf8f</code></div>
+  <div><strong>Base:</strong> main</div>
+  <div><strong>Reviewed at:</strong> 2026-08-24T17:20:48Z</div>
+  <div class="refresh-log"><strong>Refresh log:</strong> 8745c90 &rarr; 63d50a3 &mdash; force-push addressing both blocking findings and the should-fix/nit; also fixed a lock regression in Release/ReleaseAll and a retry-deadline timing bug surfaced by CodeRabbit.<br>63d50a3 &rarr; 63d50a3 &mdash; no code changes; CI retest (ci/prow/images) triggered and passed. No findings affected.</div>
+</div>
+
+<h2>Verdict</h2>
+<div class="verdict approve">Approve</div>
+<p>All findings from the initial review were resolved in the force-push (<code class="inline">8745c90</code> &rarr; <code class="inline">63d50a3</code>): <code class="inline">Heartbeat()</code>, <code class="inline">Release()</code>/<code class="inline">ReleaseAll()</code>, and <code class="inline">AcquireIfAvailableImmediately</code> now use an unwrapped <code class="inline">boskosDirect</code> client so they never block on retries, the backoff-vs-<code class="inline">wait</code> package choice was justified in a comment, and the timeout boilerplate was extracted into a helper. Two further issues surfaced by CodeRabbit (a lock regression in <code class="inline">Release</code>/<code class="inline">ReleaseAll</code>, and a retry-deadline timing bug) were also fixed. One open question remains (see below), non-blocking.</p>
+
+<h2>What this PR does</h2>
+<ul>
+  <li>Adds a generic exponential-backoff retry helper (<code class="inline">pkg/lease/retry.go</code>) that retries only on 5xx errors, detected via regex match on the Boskos client's error strings.</li>
+  <li>Adds <code class="inline">retryingBoskosClient</code> (<code class="inline">pkg/lease/retrying_client.go</code>), a decorator wrapping every method of the underlying Boskos client with this retry logic, each with its own ~5 minute timeout.</li>
+  <li><code class="inline">pkg/lease/client.go</code> routes retry-tolerant Boskos calls through the wrapped client.</li>
+  <li>Adds integration tests exercising retry-then-succeed and retry-exhausted paths.</li>
+  <li>Goal per commit messages: avoid failing CI jobs immediately on a transient Boskos 5xx blip.</li>
+</ul>
+<p><strong>Since previous review:</strong></p>
+<ul>
+  <li>The <code class="inline">client</code> struct now holds two Boskos clients: <code class="inline">boskos</code> (retry-wrapped, for blocking-tolerant operations) and <code class="inline">boskosDirect</code> (unwrapped, for operations that hold the lease lock or must be non-blocking).</li>
+  <li><code class="inline">Heartbeat</code>, <code class="inline">Release</code>, <code class="inline">ReleaseAll</code>, and <code class="inline">AcquireIfAvailableImmediately</code> now use <code class="inline">boskosDirect</code>.</li>
+  <li>Retry deadline now starts before the initial attempt; timeout-context boilerplate extracted into <code class="inline">retryWithTimeout</code>.</li>
+</ul>
+
+<h2>Findings</h2>
+<p>No open findings. All items from the initial review were resolved in the force-push; see Resolved below. One open question remains.</p>
+
+<div class="finding question">
+  <span class="badge question">question</span><strong>maxTotalTime rationale</strong>
+  <div class="loc"><code>pkg/lease/retry.go:29-40</code></div>
+  <p>No incident/requirement was cited for choosing ~5 minutes as <code class="inline">maxTotalTime</code>. Moot for the two blocking findings since <code class="inline">Heartbeat</code>/<code class="inline">Release</code>/<code class="inline">AcquireIfAvailableImmediately</code> now bypass retry via <code class="inline">boskosDirect</code>, but worth asking for the remaining retrying paths (<code class="inline">Acquire</code>, <code class="inline">AcquireWaitWithPriority</code>, <code class="inline">Metric</code>).</p>
+</div>
+
+<h2>Resolved (as of 63d50a3e0)</h2>
+
+<div class="finding resolved">
+  <span class="badge resolved">fixed</span><strong>Heartbeat held client lock for up to N&times;5min during an outage</strong>
+  <div class="loc"><code>pkg/lease/client.go:177-189</code></div>
+  <p><code class="inline">Heartbeat()</code> now calls <code class="inline">c.boskosDirect.UpdateOne()</code> (unwrapped client) instead of the retry-wrapped one, so the lock is never held for retry duration. Existing <code class="inline">updateFailures</code>/<code class="inline">c.retries</code> mechanism still tolerates transient failures.</p>
+</div>
+
+<div class="finding resolved">
+  <span class="badge resolved">fixed</span><strong>AcquireIfAvailableImmediately's non-blocking contract was broken</strong>
+  <div class="loc"><code>pkg/lease/client.go:158-166</code></div>
+  <p>Now calls <code class="inline">c.boskosDirect.Acquire()</code> to preserve the documented non-blocking contract.</p>
+</div>
+
+<div class="finding resolved">
+  <span class="badge resolved">fixed</span><strong>Hand-rolled backoff duplicates k8s.io/apimachinery/pkg/util/wait</strong>
+  <div class="loc"><code>pkg/lease/retry.go:29-40</code></div>
+  <p>Not replaced, but justified with a comment: retry loop is bounded by wall-clock time (<code class="inline">maxTotalTime</code>) rather than a fixed step count (<code class="inline">wait.Backoff.Steps</code>), and needs a fake-clock interface (<code class="inline">nowFunc</code>/<code class="inline">sleepFunc</code>) for deterministic unit testing. Accepted as adequate rationale.</p>
+</div>
+
+<div class="finding resolved">
+  <span class="badge resolved">fixed</span><strong>context.WithTimeout + defer cancel boilerplate repeated 4x</strong>
+  <div class="loc"><code>pkg/lease/retrying_client.go:27-33</code></div>
+  <p>Extracted into <code class="inline">retryWithTimeout(operation, fn)</code> helper method on <code class="inline">retryingBoskosClient</code>, used by <code class="inline">Acquire</code>, <code class="inline">UpdateOne</code>, <code class="inline">ReleaseOne</code>, <code class="inline">ReleaseAll</code>, <code class="inline">Metric</code>.</p>
+</div>
+
+<div class="finding resolved">
+  <span class="badge resolved">fixed</span><strong>Release/ReleaseAll held the lease lock across retrying release calls</strong> <span style="font-weight:400; font-size:0.85em; color:#666;">(found by CodeRabbit after initial review)</span>
+  <div class="loc"><code>pkg/lease/client.go:205-227</code></div>
+  <p>Both now use <code class="inline">c.boskosDirect.ReleaseOne()</code> (unwrapped), matching the Heartbeat pattern. Boskos Reaper handles orphaned leases if a release fails without retry.</p>
+</div>
+
+<div class="finding resolved">
+  <span class="badge resolved">fixed</span><strong>Retry deadline started after the initial call, not before</strong> <span style="font-weight:400; font-size:0.85em; color:#666;">(found by CodeRabbit after initial review)</span>
+  <div class="loc"><code>pkg/lease/retry.go:84-89</code></div>
+  <p><code class="inline">deadline := cfg.nowFunc().Add(cfg.maxTotalTime)</code> moved before the first <code class="inline">fn()</code> call, so the wall-clock budget includes the initial attempt.</p>
+</div>
+
+<h2>Things I checked and was fine with</h2>
+<ul>
+  <li><code class="inline">isRetryableServerError</code>'s regex correctly scopes to 5xx only (4xx, connection errors, sentinel errors like <code class="inline">ErrNotFound</code> pass through unretried) &mdash; verified against the documented upstream error string formats in retry.go's comments.</li>
+  <li><code class="inline">AcquireWaitWithPriority</code> correctly threads the caller's own <code class="inline">ctx</code> into <code class="inline">retryOnServerError</code> rather than creating a fresh background context, unlike the other four methods.</li>
+  <li>Integration tests (separate commit) cover retry-then-succeed and retry-exhausted paths at the client wrapper level.</li>
+</ul>
+
+<h2>Open questions for the author</h2>
+<ul>
+  <li>Is there a specific incident or requirement (e.g. observed Boskos 5xx blip length) that motivated 5 minutes as <code class="inline">maxTotalTime</code> for the remaining retrying paths (<code class="inline">Acquire</code>, <code class="inline">AcquireWaitWithPriority</code>, <code class="inline">Metric</code>)?</li>
+</ul>
+
+</body>
+</html>
