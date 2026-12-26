@@ -31,22 +31,26 @@ ul, ol { padding-left:1.5rem; }
 details { margin:1rem 0; } summary { cursor:pointer; color:var(--muted); font-size:.9rem; }
 </style></head><body><main>
 <h1>prowgen: use preset for registry pull credentials volume</h1>
-<div class="meta"><a href="https://github.com/openshift/ci-tools/pull/5114">openshift/ci-tools#5114</a> · base <code>main</code> · head_sha <code>8b274c7d8aba</code> · reviewed_at <code>2026-12-01T12:36:46Z</code></div>
-<div class="badges"><span class="badge c-green">verdict: approve</span></div>
+<div class="meta"><a href="https://github.com/openshift/ci-tools/pull/5114">openshift/ci-tools#5114</a> · base <code>main</code> · head_sha <code>04e95bad7a4e</code> · reviewed_at <code>2026-12-23T15:37:16Z</code></div>
+<div class="badges"><span class="badge c-red">verdict: request-changes</span></div>
 <details><summary>Full metadata</summary><pre><code>pr: openshift/ci-tools#5114
 title: &quot;prowgen: use preset for registry pull credentials volume&quot;
-head_sha: 8b274c7d8aba6fd0931e652348ad056c57cec667
+head_sha: 04e95bad7a4ee2a7988fcada9a33635b02126e1f
 base: main
-reviewed_at: 2026-12-01T12:36:46Z
-verdict: approve
+reviewed_at: 2026-12-23T15:37:16Z
+verdict: request-changes
 refresh_log:
   - at: 2026-12-01T12:36:46Z
     old_sha: d0e58991134414f79504e9a11d9be165b1c28e39
     new_sha: 8b274c7d8aba6fd0931e652348ad056c57cec667
-    summary: &quot;Force-push addressed the controller-fixture finding: tests now use the real DefaultPeriodic with a shared preset-aware test config, so the injected pull-secret volume/mount is asserted.&quot;</code></pre></details>
+    summary: &quot;Force-push addressed the controller-fixture finding: tests now use the real DefaultPeriodic with a shared preset-aware test config, so the injected pull-secret volume/mount is asserted.&quot;
+  - at: 2026-12-23T15:37:16Z
+    old_sha: 8b274c7d8aba6fd0931e652348ad056c57cec667
+    new_sha: 04e95bad7a4ee2a7988fcada9a33635b02126e1f
+    summary: &quot;Rebase kept the PR-level diff and production implementation unchanged, but the prpqr test now references a removed prowConfig field; added a blocking compile finding and changed the verdict to request-changes.&quot;</code></pre></details>
 <h2>Verdict</h2>
-<p>Approve: the code change is small and correct, and the two operational prerequisites that sank the earlier attempts are now in place.</p>
-<p>The preset exists in <code>openshift/release</code> main with the exact label/mount/secret contract (re-applied in #78007), and the config-mirroring bug that dropped <code>presets</code> when rewriting Prow config was fixed in #5020 and is present at HEAD. Every producer of prowgen-based ProwJobs either loads presets via <code>prowconfig.Load</code> (<code>defaultPresubmits</code>/<code>defaultPeriodics</code>) or calls <code>DefaultPeriodic</code> explicitly (prpqr, multi-pr, ephemeralcluster), so the removed inline mount is re-injected at defaulting time. The earlier test-fidelity gap in the controller suites has been addressed at <code>8b274c7</code>; production behaviour is unaffected.</p>
+<p>Request changes: the production change remains small and correctly targeted, but the rebased head <code>04e95bad</code> does not compile its prpqr reconciler tests.</p>
+<p>The preset exists in <code>openshift/release</code> main with the exact label/mount/secret contract (re-applied in #78007), and the config-mirroring bug that dropped <code>presets</code> when rewriting Prow config was fixed in #5020 and is present at HEAD. Every producer of prowgen-based ProwJobs either loads presets via <code>prowconfig.Load</code> (<code>defaultPresubmits</code>/<code>defaultPeriodics</code>) or calls <code>DefaultPeriodic</code> explicitly (prpqr, multi-pr, ephemeralcluster), so the removed inline mount is re-injected at defaulting time. The earlier test-fidelity gap was addressed at <code>8b274c7</code>, but the December 23 rebase removed the prpqr test case's <code>prowConfig</code> field while leaving an assignment to it. The package now fails compilation before any test can run.</p>
 <h2>What this PR does</h2>
 <ul>
 <li>Adds <code>presets.ci.openshift.io/registry-pull: &quot;true&quot;</code> to every <code>JobBase</code> built by <code>NewProwJobBaseBuilder</code>, so presubmits, postsubmits, periodics and promotion jobs all match the new preset.
@@ -63,9 +67,26 @@ refresh_log:
 </li>
 <li>Expected Prow defaulting side effects now appear in those fixtures (<code>cluster: default</code>, <code>prowjob_defaults.tenant_id: GlobalDefaultID</code>).
 </li></ul>
+<p>Since previous review (<code>8b274c7</code> -&gt; <code>04e95bad</code>):</p>
+<ul>
+<li>The author force-pushed a single rebased commit onto current <code>main</code>. The PR-level diff remains 243 files with 619 insertions and 1655 deletions, and the production preset implementation is unchanged.
+</li>
+<li>The rebase introduced a compile error in <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go#L464">pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go:464</a></code>: the per-case <code>prowConfig</code> field was removed while a private-repo branch still writes to it.
+</li>
+<li>Activity since December 1: two <code>/test e2e</code> requests, a non-required <code>ci/prow/breaking-changes</code> failure at the old SHA, and hector-vido's December 23 <code>/lgtm</code>, which the force-push then cleared.
+</li></ul>
 <h2>Findings</h2>
+<h3><span class="tag c-red">blocking</span>Rebased prpqr test no longer compiles</h3>
+<p>where: <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go#L33-L38">pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go:33-38</a></code>, <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go#L463-L465">pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go:463-465</a></code></p>
+<ul>
+<li>excerpt:<pre><code>if strings.HasPrefix(tc.name, &quot;private repo&quot;) {
+    tc.prowConfig.Plank.DefaultDecorationConfigs = artifactTestConfig().Plank.DefaultDecorationConfigs
+}</code></pre>
+</li>
+<li>concern: The test case struct at lines 33-38 no longer declares <code>prowConfig</code>, but the private-repo branch still assigns to <code>tc.prowConfig</code>. This is a compile-time failure: <code>go test ./pkg/controller/prpqr_reconciler -run &#x27;^$&#x27;</code> at <code>04e95bad</code> exits 1 with <code>tc.prowConfig undefined</code>. Restore the per-case config and apply the registry-pull preset to it, or otherwise preserve the private decoration defaults before constructing <code>fakeProwConfigGetter</code>.
+</li></ul>
 <h3><span class="tag c-gray">nit</span>Magic label string with an unclear TODO</h3>
-<p>where: <code><a href="https://github.com/openshift/ci-tools/blob/8b274c7d8aba6fd0931e652348ad056c57cec667/pkg/prowgen/jobbase.go#L88-L91">pkg/prowgen/jobbase.go:88-91</a></code></p>
+<p>where: <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/prowgen/jobbase.go#L88-L91">pkg/prowgen/jobbase.go:88-91</a></code></p>
 <ul>
 <li>excerpt:<pre><code>Labels: map[string]string{
     // TODO(muller): inline for now to avoid triggering all image build, move to a named constant later
@@ -75,7 +96,7 @@ refresh_log:
 <li>concern: This is an inline literal whose TODO does not explain what "avoid triggering all image build" means. Now that <code>pkg/testhelper/prow.ConfigWithRegistryPullPreset</code> also hardcodes the label, the key exists in three places (release preset, jobbase, test helper); a documented constant for the ci-tools copies would reduce typo risk and make the contract discoverable.
 </li></ul>
 <h3><span class="tag c-blue">question</span>Rollout order and regenerating openshift/release</h3>
-<p>where: <code><a href="https://github.com/openshift/ci-tools/blob/8b274c7d8aba6fd0931e652348ad056c57cec667/pkg/prowgen/jobbase.go#L88">pkg/prowgen/jobbase.go:88</a></code>, <code><a href="https://github.com/openshift/ci-tools/blob/8b274c7d8aba6fd0931e652348ad056c57cec667/pkg/prowgen/podspec.go#L23-L25">pkg/prowgen/podspec.go:23-25</a></code></p>
+<p>where: <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/prowgen/jobbase.go#L88">pkg/prowgen/jobbase.go:88</a></code>, <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/prowgen/podspec.go#L23-L25">pkg/prowgen/podspec.go:23-25</a></code></p>
 <ul>
 <li>excerpt:<pre><code>// /etc/pull-secret mount provided by registry-pull preset in Prow config
 &quot;--image-import-pull-secret=/etc/pull-secret/.dockerconfigjson&quot;,</code></pre>
@@ -85,21 +106,23 @@ refresh_log:
 <h2>Resolved</h2>
 <h3><span class="tag c-amber">should-fix</span>Controller fixtures no longer model a runnable pod</h3>
 <p>Resolved at <code>8b274c7</code> (<code>d0e58991</code> -&gt; <code>8b274c7</code>).</p>
-<p>where (original): <code><a href="https://github.com/openshift/ci-tools/blob/8b274c7d8aba6fd0931e652348ad056c57cec667/cmd/multi-pr-prow-plugin/server_test.go#L856-L866">cmd/multi-pr-prow-plugin/server_test.go:856-866</a></code>, <code><a href="https://github.com/openshift/ci-tools/blob/8b274c7d8aba6fd0931e652348ad056c57cec667/pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go#L598-L608">pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go:598-608</a></code></p>
+<p>where (original): <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/cmd/multi-pr-prow-plugin/server_test.go#L856-L866">cmd/multi-pr-prow-plugin/server_test.go:856-866</a></code>, <code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go#L598-L608">pkg/controller/prpqr_reconciler/prpqr_reconciler_test.go:598-608</a></code></p>
 <ul>
 <li>concern (original): The fake <code>DefaultPeriodic</code> was a no-op, so the multi-pr and prpqr fixtures showed ProwJobs with <code>--image-import-pull-secret</code> but neither the mount nor the preset label; the tests did not prove the preset dependency.
 </li>
-<li>resolution: <code>fakeProwConfigGetter.Defaulter()</code> now returns the real <code>*prowconfig.Config</code>, and both suites seed it with <code>prowtest.ConfigWithRegistryPullPreset()</code>. The regenerated fixtures include <code>/etc/pull-secret</code> and the <code>pull-secret</code> volume, so the contract is now exercised end to end. <code>go test</code> for both packages passes at the new head.
+<li>resolution: <code>fakeProwConfigGetter.Defaulter()</code> now returns the real <code>*prowconfig.Config</code>, and both suites seed it with <code>prowtest.ConfigWithRegistryPullPreset()</code>. The regenerated fixtures include <code>/etc/pull-secret</code> and the <code>pull-secret</code> volume, so the contract is now exercised end to end. <code>go test</code> for both packages passes at the new head. The December 23 rebase retains this setup but introduces a separate compile regression in the prpqr test, tracked as a blocking finding.
 </li></ul>
 <h2>Checked</h2>
 <ul>
+<li>Compile check at <code>04e95bad</code>: <code>go test ./pkg/controller/prpqr_reconciler -run &#x27;^$&#x27;</code> fails at <code>prpqr_reconciler_test.go:464:8</code> because <code>tc.prowConfig</code> is undefined. The check ran against an archived copy of the PR head.
+</li>
 <li>The release preset matches the removed inline definition exactly: label <code>presets.ci.openshift.io/registry-pull: &quot;true&quot;</code>, <code>volumeMounts: /etc/pull-secret</code> (<code>readOnly: true</code>), <code>volumes: pull-secret -&gt; secret registry-pull-credentials</code> (<code>openshift/release</code> #78007).
 </li>
 <li>The test-side preset in <code>pkg/testhelper/prow/config.go</code> mirrors those fields exactly, so the controller fixtures now assert the same injected mount/volume the release preset provides.
 </li>
 <li>The earlier rehearsal breakage is addressed: <code>private-prow-configs-mirror</code> now marshals the full <code>*prowconfig.Config</code>, preserving <code>JobConfig.presets</code> (#5020); <code>determinize-prow-config</code> already does the same, and <code>sanitize-prow-jobs</code> preserves labels.
 </li>
-<li>All ProwJob producers are covered: static configs get presets merged by <code>prowconfig.Load</code>; prpqr, multi-pr and ephemeralcluster call <code>DefaultPeriodic</code>; rehearse (<code><a href="https://github.com/openshift/ci-tools/blob/8b274c7d8aba6fd0931e652348ad056c57cec667/pkg/config/release.go#L146">pkg/config/release.go:146</a></code>) and prow-job-runner load through Prow defaulting; <code>config-change-trigger</code> and <code>cvp-trigger</code> operate on already-defaulted jobs.
+<li>All ProwJob producers are covered: static configs get presets merged by <code>prowconfig.Load</code>; prpqr, multi-pr and ephemeralcluster call <code>DefaultPeriodic</code>; rehearse (<code><a href="https://github.com/openshift/ci-tools/blob/04e95bad7a4ee2a7988fcada9a33635b02126e1f/pkg/config/release.go#L146">pkg/config/release.go:146</a></code>) and prow-job-runner load through Prow defaulting; <code>config-change-trigger</code> and <code>cvp-trigger</code> operate on already-defaulted jobs.
 </li>
 <li><code>periodic.Labels</code> still carries the preset label in the controllers (it comes from <code>GeneratePeriodicForTest</code> -&gt; <code>JobBase.Labels</code>), so <code>DefaultPeriodic</code> does inject the mount in production.
 </li>
@@ -107,7 +130,7 @@ refresh_log:
 </li>
 <li>No prowgen mutator adds extra containers, and neither ci-tools nor Prow decoration uses a <code>pull-secret</code> volume name, so the preset merge will not hit a duplicate-volume error for generated jobs.
 </li>
-<li>Tests pass at <code>8b274c7</code>: <code>go test</code> for <code>pkg/prowgen</code>, <code>pkg/controller/ephemeralcluster</code>, <code>pkg/controller/prpqr_reconciler</code>, <code>cmd/multi-pr-prow-plugin</code>, <code>cmd/ci-operator-prowgen</code>, <code>cmd/repo-init</code>, <code>pkg/rehearse</code>, <code>cmd/prow-job-runner</code>, <code>cmd/prow-job-dispatcher</code>, <code>cmd/cvp-trigger</code>, <code>cmd/config-change-trigger</code>, <code>pkg/controller/promotionreconciler</code>, plus the touched controller suites at the new head. <code>gofmt</code> and <code>go vet ./pkg/prowgen/...</code> are clean.
+<li>Tests pass at <code>8b274c7</code>: <code>go test</code> for <code>pkg/prowgen</code>, <code>pkg/controller/ephemeralcluster</code>, <code>pkg/controller/prpqr_reconciler</code>, <code>cmd/multi-pr-prow-plugin</code>, <code>cmd/ci-operator-prowgen</code>, <code>cmd/repo-init</code>, <code>pkg/rehearse</code>, <code>cmd/prow-job-runner</code>, <code>cmd/prow-job-dispatcher</code>, <code>cmd/cvp-trigger</code>, <code>cmd/config-change-trigger</code>, <code>pkg/controller/promotionreconciler</code>, plus the touched controller suites at that head. <code>gofmt</code> and <code>go vet ./pkg/prowgen/...</code> were clean.
 </li></ul>
 <h2>Open questions</h2>
 <ul>
